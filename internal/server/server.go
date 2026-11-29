@@ -6,12 +6,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
-	"math/rand"
 	"net"
 	"net/http"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"skyhorse.local/kuaima/internal/config"
 	"skyhorse.local/kuaima/internal/govern"
@@ -79,6 +77,9 @@ func New(cfg config.ServerConfig) (*Server, error) {
 	server.verifier.Store(gate.NewVerifier(gate.Config{Password: cfg.ObfsPassword, NodeID: cfg.NodeID}))
 	server.govern.Store(govern.New(cfg))
 	server.h2.Authorize = server.authorize
+	server.h2.DialTarget = func(ctx context.Context, authority string) (string, error) {
+		return server.govern.Load().ResolveTargetContext(ctx, authority)
+	}
 	server.h2.MaxStreams = uint32(cfg.Guard.MaxStreamsPerConn)
 	server.h2.OnStream = func(ctx context.Context) (func(), error) {
 		return server.govern.Load().AcquireStream(wire.UserFromContext(ctx))
@@ -102,9 +103,12 @@ func (s *Server) Reload(cfg config.ServerConfig) {
 		obfsConfig.Keys = append(obfsConfig.Keys, obfs.Key{ID: byte(key.ID), Password: key.Password})
 	}
 	s.obfsConfig.Store(&obfsConfig)
-	s.verifier.Store(gate.NewVerifier(gate.Config{Password: cfg.ObfsPassword, NodeID: cfg.NodeID}))
+	if s.cfg.ObfsPassword != cfg.ObfsPassword || s.cfg.NodeID != cfg.NodeID {
+		s.verifier.Store(gate.NewVerifier(gate.Config{Password: cfg.ObfsPassword, NodeID: cfg.NodeID}))
+	}
 	s.govern.Store(govern.New(cfg))
 	s.h2.MaxStreams = uint32(cfg.Guard.MaxStreamsPerConn)
+	s.cfg = cfg
 }
 
 // Run 监听端口段，阻塞直到 ctx 取消。
@@ -188,8 +192,6 @@ func (s *Server) fail(conn net.Conn) {
 	case "close":
 		_ = conn.Close()
 	default:
-		delay := time.Duration(s.cfg.FailureDelayMS)*time.Millisecond + time.Duration(rand.Intn(1000))*time.Millisecond
-		time.Sleep(delay)
 		_ = conn.Close()
 	}
 }
@@ -210,7 +212,8 @@ func (s *Server) authorize(ctx context.Context, r *http.Request) error {
 	if authority == "" {
 		authority = r.URL.Host
 	}
-	return s.govern.Load().AllowTarget(authority)
+	_, err = s.govern.Load().ResolveTargetContext(ctx, authority)
+	return err
 }
 
 func remoteIP(conn net.Conn) string {

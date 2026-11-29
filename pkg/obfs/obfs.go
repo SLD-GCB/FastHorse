@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/blake2b"
-	"golang.org/x/crypto/chacha20"
+	"golang.org/x/crypto/chacha20poly1305"
 )
 
 const (
@@ -20,6 +20,8 @@ const (
 	MaxChunk = 16 << 10
 	// headerSize keyID(1) + epoch(4) + salt(8) + dataLen(2) + padLen(2)。
 	headerSize = 17
+	tagSize    = 16
+	authFlag   = 0x80
 	// windowSeed 轮换密钥的域分离字符串。
 	windowSeed = "kuaima-obfs-rotate"
 )
@@ -31,6 +33,8 @@ var (
 	ErrCorrupt = errors.New("obfs: corrupt chunk")
 	// ErrBadKey 表示未知密钥版本。
 	ErrBadKey = errors.New("obfs: unknown key version")
+	// ErrUnsupported 表示旧版无认证分块。
+	ErrUnsupported = errors.New("obfs: unsupported unauthenticated chunk")
 )
 
 // Key 一个混淆密钥版本。
@@ -189,12 +193,6 @@ func (w *Writer) flushLocked() error {
 		return err
 	}
 	key := deriveKey(w.master, epoch, salt[:])
-	var nonce [chacha20.NonceSize]byte
-	copy(nonce[:8], salt[:])
-	cipher, err := chacha20.NewUnauthenticatedCipher(key[:], nonce[:])
-	if err != nil {
-		return err
-	}
 	dataLen := len(w.buf)
 	padLen := 0
 	if w.cfg.PadTo > 0 {
@@ -204,15 +202,19 @@ func (w *Writer) flushLocked() error {
 	}
 	plain := make([]byte, dataLen+padLen)
 	copy(plain, w.buf)
-	ciphertext := make([]byte, len(plain))
-	cipher.XORKeyStream(ciphertext, plain)
-
 	header := make([]byte, headerSize)
-	header[0] = w.cfg.KeyID
+	header[0] = (w.cfg.KeyID &^ authFlag) | authFlag
 	binary.BigEndian.PutUint32(header[1:5], epoch)
 	copy(header[5:13], salt[:])
 	binary.BigEndian.PutUint16(header[13:15], uint16(dataLen))
 	binary.BigEndian.PutUint16(header[15:17], uint16(padLen))
+	aead, err := chacha20poly1305.New(key[:])
+	if err != nil {
+		return err
+	}
+	var nonce [chacha20poly1305.NonceSize]byte
+	copy(nonce[:8], salt[:])
+	ciphertext := aead.Seal(nil, nonce[:], plain, header)
 	if _, err := w.w.Write(header); err != nil {
 		return err
 	}
@@ -236,10 +238,10 @@ type Reader struct {
 func NewReader(r io.Reader, cfg Config) *Reader {
 	keys := make(map[byte][32]byte)
 	if len(cfg.Keys) == 0 {
-		keys[cfg.KeyID] = masterKey(cfg.Password)
+		keys[cfg.KeyID&^authFlag] = masterKey(cfg.Password)
 	} else {
 		for _, key := range cfg.Keys {
-			keys[key.ID] = masterKey(key.Password)
+			keys[key.ID&^authFlag] = masterKey(key.Password)
 		}
 	}
 	return &Reader{
@@ -266,6 +268,10 @@ func (r *Reader) readChunk() error {
 		return err
 	}
 	keyID := header[0]
+	if keyID&authFlag == 0 {
+		return ErrUnsupported
+	}
+	keyID &^= authFlag
 	epoch := binary.BigEndian.Uint32(header[1:5])
 	dataLen := int(binary.BigEndian.Uint16(header[13:15]))
 	padLen := int(binary.BigEndian.Uint16(header[15:17]))
@@ -285,19 +291,21 @@ func (r *Reader) readChunk() error {
 
 	var salt [8]byte
 	copy(salt[:], header[5:13])
-	var nonce [chacha20.NonceSize]byte
+	var nonce [chacha20poly1305.NonceSize]byte
 	copy(nonce[:8], salt[:])
 	key := deriveKey(master, epoch, salt[:])
-	cipher, err := chacha20.NewUnauthenticatedCipher(key[:], nonce[:])
+	aead, err := chacha20poly1305.New(key[:])
 	if err != nil {
 		return err
 	}
-	ciphertext := make([]byte, total)
+	ciphertext := make([]byte, total+tagSize)
 	if _, err := io.ReadFull(r.r, ciphertext); err != nil {
 		return err
 	}
-	plain := make([]byte, total)
-	cipher.XORKeyStream(plain, ciphertext)
+	plain, err := aead.Open(nil, nonce[:], ciphertext, header)
+	if err != nil {
+		return ErrCorrupt
+	}
 	r.plain = plain[:dataLen]
 	return nil
 }

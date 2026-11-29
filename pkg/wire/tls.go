@@ -34,9 +34,9 @@ func GenerateSelfSigned(hosts []string) (tls.Certificate, error) {
 		NotBefore:    time.Now().Add(-time.Hour),
 		// Chromium 拒绝有效期超过 398 天的证书；这里取 397 天。
 		NotAfter:              time.Now().AddDate(0, 0, 90),
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		IsCA:                  true,
+		IsCA:                  false,
 		BasicConstraintsValid: true,
 	}
 	for _, host := range hosts {

@@ -37,6 +37,7 @@ func Dial(ctx context.Context, address string, obfsConfig obfs.Config, gateConfi
 
 // Accept 接收 TCP -> obfs -> 动态门 -> TLS 的连接，返回用户名。
 func Accept(raw net.Conn, obfsConfig obfs.Config, verifier *gate.Verifier, tlsConfig *tls.Config) (net.Conn, string, error) {
+	_ = raw.SetReadDeadline(time.Now().Add(10 * time.Second))
 	conn := obfs.Wrap(raw, obfsConfig)
 	username, err := verifier.Verify(conn)
 	if err != nil {
@@ -46,5 +47,6 @@ func Accept(raw net.Conn, obfsConfig obfs.Config, verifier *gate.Verifier, tlsCo
 	if err := tlsConn.HandshakeContext(context.Background()); err != nil {
 		return nil, "", fmt.Errorf("kuaima: tls handshake: %w", err)
 	}
+	_ = raw.SetReadDeadline(time.Time{})
 	return tlsConn, username, nil
 }

@@ -115,8 +115,38 @@ func TestCorruptLength(t *testing.T) {
 	cfg := Config{Password: "secret"}
 	var wire bytes.Buffer
 	// keyID(1) + epoch(4) + salt(8) + dataLen(2) + padLen(2)，数据长度超过 MaxChunk。
-	wire.Write([]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0})
+	wire.Write([]byte{0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0})
 	reader := NewReader(&wire, cfg)
+	_, err := io.ReadAll(reader)
+	if !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("err = %v, want ErrCorrupt", err)
+	}
+}
+
+func TestLegacyUnauthenticatedChunkRejected(t *testing.T) {
+	cfg := Config{Password: "secret"}
+	var wire bytes.Buffer
+	wire.Write([]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0})
+	reader := NewReader(&wire, cfg)
+	_, err := io.ReadAll(reader)
+	if !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported", err)
+	}
+}
+
+func TestTamperedChunkRejected(t *testing.T) {
+	cfg := Config{Password: "secret"}
+	var wire bytes.Buffer
+	writer := NewWriter(&wire, cfg)
+	if _, err := writer.Write([]byte("authenticated payload")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	raw := wire.Bytes()
+	raw[len(raw)-1] ^= 0x01
+	reader := NewReader(bytes.NewReader(raw), cfg)
 	_, err := io.ReadAll(reader)
 	if !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("err = %v, want ErrCorrupt", err)

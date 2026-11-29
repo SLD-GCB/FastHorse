@@ -33,6 +33,8 @@ type Server struct {
 	h2        *http2.Server
 	// Authorize 在拨号前调用；返回非 nil 表示拒绝。
 	Authorize func(ctx context.Context, r *http.Request) error
+	// DialTarget 返回实际拨号地址；用于把策略校验和拨号绑定到同一个解析结果。
+	DialTarget func(ctx context.Context, authority string) (string, error)
 	// OnStream 在每条 CONNECT 流建立前申请配额，返回释放函数。
 	OnStream func(ctx context.Context) (func(), error)
 	// MaxStreams 限制单连接并发流，0 表示默认。
@@ -100,6 +102,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			panic(http.ErrAbortHandler)
 		}
 	}
+	dialAddress := authority
+	if s.DialTarget != nil {
+		resolved, err := s.DialTarget(r.Context(), authority)
+		if err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		dialAddress = resolved
+	}
 	if s.OnStream != nil {
 		release, err := s.OnStream(r.Context())
 		if err != nil {
@@ -135,7 +145,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		_ = s.Route(r.Context(), stream, authority)
 		return
 	}
-	target, err := net.DialTimeout("tcp", authority, 10*time.Second)
+	target, err := net.DialTimeout("tcp", dialAddress, 10*time.Second)
 	if err != nil {
 		http.Error(w, "bad gateway", http.StatusBadGateway)
 		return
