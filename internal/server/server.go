@@ -51,7 +51,12 @@ func New(cfg config.ServerConfig) (*Server, error) {
 		}
 	}
 	tlsConfig := &tls.Config{
-		MinVersion:   tls.VersionTLS13,
+		MinVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{
+			tls.X25519MLKEM768,
+			tls.X25519,
+			tls.CurveP256,
+		},
 		Certificates: []tls.Certificate{cert},
 		NextProtos:   []string{"h2"},
 	}

@@ -86,7 +86,12 @@ func ClientTLS(serverName, pin string, insecure bool) (*tls.Config, error) {
 		return nil, fmt.Errorf("kuaima: pin or insecure is required")
 	}
 	cfg := &tls.Config{
-		MinVersion:         tls.VersionTLS13,
+		MinVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{
+			tls.X25519MLKEM768,
+			tls.X25519,
+			tls.CurveP256,
+		},
 		NextProtos:         []string{"h2"},
 		ServerName:         serverName,
 		InsecureSkipVerify: true, // 手动校验
@@ -129,7 +134,12 @@ func equalBytes(a, b []byte) bool {
 // ServerTLS 构造服务端 TLS 配置。
 func ServerTLS(cert tls.Certificate) *tls.Config {
 	return &tls.Config{
-		MinVersion:   tls.VersionTLS13,
+		MinVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{
+			tls.X25519MLKEM768,
+			tls.X25519,
+			tls.CurveP256,
+		},
 		Certificates: []tls.Certificate{cert},
 		NextProtos:   []string{"h2"},
 	}

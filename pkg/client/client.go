@@ -23,17 +23,17 @@ import (
 
 // Config 客户端配置。
 type Config struct {
-	Server         string
-	Port           uint16
-	ServerName     string
-	Username       string
-	Password       string
-	CertificatePEM string
-	Insecure       bool
-	Pin            string
-	Obfs           obfs.Config
-	Gate           gate.Config
-	ReceiveWindow  uint64
+	Server               string
+	Port                 uint16
+	ServerName           string
+	Username             string
+	Password             string
+	CertificatePEM       string
+	Insecure             bool
+	Pin                  string
+	Obfs                 obfs.Config
+	Gate                 gate.Config
+	ReceiveWindow        uint64
 	UploadBytesPerSecond int
 }
 
@@ -90,6 +90,11 @@ func clientTLS(cfg Config) (*tls.Config, error) {
 	}
 	tlsConfig := &tls.Config{
 		MinVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{
+			tls.X25519MLKEM768,
+			tls.X25519,
+			tls.CurveP256,
+		},
 		NextProtos: []string{"h2"},
 		ServerName: serverName,
 	}
